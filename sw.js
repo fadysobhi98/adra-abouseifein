@@ -1,5 +1,5 @@
-const CACHE = 'kanessa-v5';
-const CORE = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'data/index.json', 'icons/icon-192.png', 'icons/icon-512.png','data/agpeya/01.json','data/agpeya/03.json','data/agpeya/06.json','data/agpeya/09.json','data/agpeya/11.json','data/agpeya/12.json','data/agpeya/00.json','data/agpeya/13.json'];
+const CACHE = 'kanessa-v6';
+const CORE = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'data/index.json', 'icons/icon-192.png', 'icons/icon-512.png','data/agpeya/01.json','data/agpeya/03.json','data/agpeya/06.json','data/agpeya/09.json','data/agpeya/11.json','data/agpeya/12.json','data/agpeya/00.json','data/agpeya/13.json','data/prayers/other.json'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
 });

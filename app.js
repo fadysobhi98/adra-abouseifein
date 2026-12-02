@@ -312,8 +312,38 @@ V.agpeya = async ()=>{
       <div class="note">كلمة "أجبية" قبطية ومعناها "كتاب السواعي". كل ساعة ليها فكرة من حياة السيد المسيح. النصوص الكاملة جوه التطبيق.</div>
     </div>
     ${AGPEYA_HOURS.map(h=>`<button class="hour" data-h="${h[0]}"><span class="h-ic">${h[3]}</span><span><div class="h-t">${h[1]}</div><div class="h-s">${h[2]}</div></span></button>`).join('')}
+    <button class="hour" id="otherPr"><span class="h-ic">📿</span><span><div class="h-t">صلوات أخرى</div><div class="h-s">قبل وبعد التناول، المذاكرة، الأكل، الاعتراف وغيرها</div></span></button>
     <div class="card"><div class="note">الأوقات تقريبية - لو صلّيت قبلها أو بعدها شوية عادي، الله ينظر إلى القلب.</div></div>`;
-  document.querySelectorAll('.hour').forEach(x=> x.onclick=()=>go('agpeyaHour',{h:x.dataset.h}));
+  document.querySelectorAll('.hour[data-h]').forEach(x=> x.onclick=()=>go('agpeyaHour',{h:x.dataset.h}));
+  $('#otherPr').onclick=()=>go('prayers');
+};
+
+let OTHER_PR=null;
+async function loadOther(){ if(!OTHER_PR) OTHER_PR = await (await fetch('data/prayers/other.json')).json(); return OTHER_PR; }
+V.prayers = async ()=>{
+  const g = await loadOther();
+  view.innerHTML = `
+    <div class="reader-head"><button class="iconbtn" id="back">→</button><div class="rh-title">📿 صلوات أخرى</div></div>
+    ${g.map(grp=>`<div class="card"><h2>${esc(grp.t)}</h2>${grp.items.map(it=>`<button class="hour" data-p="${it.id}"><span class="h-ic">🕯️</span><span><div class="h-t">${esc(it.t)}</div></span></button>`).join('')}</div>`).join('')}`;
+  $('#back').onclick=()=>go('agpeya');
+  document.querySelectorAll('.hour[data-p]').forEach(x=> x.onclick=()=>go('prayer',{id:x.dataset.p}));
+};
+V.prayer = async ({id})=>{
+  const g = await loadOther();
+  let it=null; g.forEach(grp=> grp.items.forEach(i=>{ if(i.id===id) it=i; }));
+  if(!it) return V.prayers();
+  const size = LS.get('fontsize', 21);
+  view.innerHTML = `
+    <div class="reader-head">
+      <button class="iconbtn" id="back">→</button>
+      <div class="rh-title">🕯️ ${esc(it.t)}</div>
+      <button class="iconbtn" id="fsminus">أ-</button>
+      <button class="iconbtn" id="fsplus">أ+</button>
+    </div>
+    <div class="reader" style="font-size:${size}px">${it.p.map(p=>`<p class="ag-p">${esc(p)}</p>`).join('')}</div>`;
+  $('#back').onclick=()=>go('prayers');
+  $('#fsminus').onclick=()=>{ LS.set('fontsize', Math.max(16, size-2)); V.prayer({id}); };
+  $('#fsplus').onclick=()=>{ LS.set('fontsize', Math.min(32, size+2)); V.prayer({id}); };
 };
 
 V.agpeyaHour = async ({h})=>{
@@ -795,7 +825,7 @@ V.synax = async (p)=>{
 let CURRENT = 'home';
 function go(v, params){
   CURRENT = v;
-  document.querySelectorAll('.navbtn').forEach(b=> b.classList.toggle('on', b.dataset.v===v || (v==='book'&&b.dataset.v==='bible') || (v==='read'&&b.dataset.v==='bible') || (v==='tafsir'&&b.dataset.v==='bible') || (v==='synax'&&b.dataset.v==='synax') || (v==='favs'&&b.dataset.v==='home') || (v==='search'&&b.dataset.v==='bible') || (v==='priests'&&b.dataset.v==='church') || ((v==='login'||v==='register'||v==='dash')&&b.dataset.v==='services')));
+  document.querySelectorAll('.navbtn').forEach(b=> b.classList.toggle('on', b.dataset.v===v || (v==='book'&&b.dataset.v==='bible') || (v==='read'&&b.dataset.v==='bible') || (v==='tafsir'&&b.dataset.v==='bible') || (v==='synax'&&b.dataset.v==='synax') || (v==='favs'&&b.dataset.v==='home') || ((v==='prayers'||v==='prayer'||v==='agpeyaHour')&&b.dataset.v==='agpeya') || (v==='search'&&b.dataset.v==='bible') || (v==='priests'&&b.dataset.v==='church') || ((v==='login'||v==='register'||v==='dash')&&b.dataset.v==='services')));
   window.scrollTo(0,0);
   view.innerHTML = '<div class="empty">...</div>';
   (V[v]||V.home)(params).catch(e=>{ console.error(e); view.innerHTML = `<div class="empty">حصلت مشكلة في التحميل.<br><button class="btn ghost sm" onclick="location.reload()">حدّث الصفحة</button></div>`; });
