@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1626">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="العذراء وأبي سيفين">
+<title>كنيسة العذراء وأبي سيفين - قباء</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Aref+Ruqaa:wght@400;700&family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>window.KANESSA={url:"https://vyjuinskghnfndvchlkv.supabase.co",anonKey:"sb_publishable_cazN6xdYu_i1j0GLskPNhA_LRAm__gD",version:"1.0"};</script>
+</head>
+<body>
+
+<!-- Splash intro -->
+<div id="splash">
+  <div class="sp-rays"></div>
+  <svg class="sp-cross" viewBox="0 0 100 140" aria-hidden="true">
+    <g fill="none" stroke="#d8b45a" stroke-width="5" stroke-linecap="round">
+      <path class="draw d1" d="M50 12 L50 128"/>
+      <path class="draw d2" d="M22 44 L78 44"/>
+      <path class="draw d3" d="M32 24 L68 24"/>
+      <path class="draw d4" d="M14 44 a6 6 0 1 1 0.1 0 M86 44 a6 6 0 1 1 0.1 0 M50 6 a6 6 0 1 1 0.1 0 M50 134 a6 6 0 1 1 0.1 0"/>
+    </g>
+  </svg>
+  <div class="sp-name">كنيسة العذراء مريم<br>والشهيد أبي سيفين</div>
+  <div class="sp-sub">مدينة قباء · جسر السويس · القاهرة</div>
+</div>
+
+<header id="topbar">
+  <div class="tb-title">العذراء وأبي سيفين</div>
+  <div class="tb-actions">
+    <button id="tb-search" class="tb-btn" title="بحث">🔍</button>
+    <button id="tb-user" class="tb-btn" title="حسابي">👤</button>
+  </div>
+</header>
+
+<main id="view"></main>
+
+<nav id="bottomnav">
+  <button class="navbtn" data-v="home"><span class="ic">✝️</span><span class="nl">الرئيسية</span></button>
+  <button class="navbtn" data-v="bible"><span class="ic">📖</span><span class="nl">الكتاب</span></button>
+  <button class="navbtn" data-v="agpeya"><span class="ic">🕯️</span><span class="nl">الأجبية</span></button>
+  <button class="navbtn" data-v="services"><span class="ic">🤝</span><span class="nl">الخدمات</span></button>
+  <button class="navbtn" data-v="church"><span class="ic">⛪</span><span class="nl">الكنيسة</span></button>
+</nav>
+
+<script src="app.js"></script>
+</body>
+</html>

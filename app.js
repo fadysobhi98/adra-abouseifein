@@ -1,0 +1,653 @@
+/* كنيسة العذراء وأبي سيفين - قباء · v1.0 */
+(function(){
+"use strict";
+const SUPA = window.supabase.createClient(window.KANESSA.url, window.KANESSA.anonKey);
+const $ = s => document.querySelector(s);
+const view = $('#view');
+const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const LS = {
+  get(k, d){ try{ const v = localStorage.getItem('kanessa.'+k); return v===null? d : JSON.parse(v);}catch(e){return d} },
+  set(k, v){ try{ localStorage.setItem('kanessa.'+k, JSON.stringify(v)); }catch(e){} }
+};
+function toast(msg){ const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(), 2400); }
+function modal(html){ const b=document.createElement('div'); b.className='modal-back'; b.innerHTML=`<div class="modal">${html}</div>`; b.addEventListener('click',e=>{if(e.target===b)b.remove()}); document.body.appendChild(b); return b; }
+
+/* ---------------- Bible data ---------------- */
+let INDEX = null;
+const bookCache = {};
+async function loadIndex(){ if(!INDEX){ INDEX = await (await fetch('data/index.json')).json(); } return INDEX; }
+async function loadBook(i){ if(!bookCache[i]){ bookCache[i] = await (await fetch(`data/bible/${String(i).padStart(2,'0')}.json`)).json(); } return bookCache[i]; }
+const norm = s => s.replace(/[ً-ْٰۖ-ٰ۟-ۚ]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ؤ/g,'و').replace(/ئ/g,'ي').replace(/ة/g,'ه');
+const DAY_VERSES = [[43,3,16],[19,23,1],[50,4,8],[20,16,33],[45,8,28],[18,119,105],[40,11,28],[58,13,5],[19,37,5],[50,12,9],[40,6,33],[19,46,1],[59,1,5],[43,14,27],[20,3,5],[19,27,1],[45,5,8],[58,11,1],[19,91,1],[40,7,7],[50,1,6],[43,8,12],[19,34,8],[58,4,16],[40,28,20],[19,119,114],[45,12,2],[43,16,33],[19,62,1],[49,2,8]];
+function dayOfYear(){ const n=new Date(), s=new Date(n.getFullYear(),0,0); return Math.floor((n-s)/864e5); }
+
+/* ---------------- plan ---------------- */
+function planFor(doy){
+  // 1189 chapters linear over 365 days
+  const total=1189, start=Math.floor((doy-1)*total/365), end=Math.floor(doy*total/365);
+  return {start, end:Math.max(end,start+1)};
+}
+async function planRefs(){
+  const idx = await loadIndex(); const {start,end}=planFor(dayOfYear());
+  const refs=[]; let acc=0;
+  for(const b of idx.books){ for(let c=1;c<=b.ch;c++){ const gi=acc++; if(gi>=start&&gi<end) refs.push({b:b.i,n:b.n,c}); } if(refs.length>=end-start) break; }
+  return refs;
+}
+
+/* ---------------- auth ---------------- */
+function hashUser(u){ let h=5381; const s='kanessa|'+u; for(let i=0;i<s.length;i++){ h=((h<<5)+h+s.charCodeAt(i))>>>0; } return 'k'+h.toString(36)+'@gmail.com'; }
+let ME = null; // {session, servant}
+async function refreshMe(){
+  const {data:{session}} = await SUPA.auth.getSession();
+  ME = {session, servant:null};
+  if(session){
+    const {data} = await SUPA.from('church_servants').select('*').eq('user_id', session.user.id).maybeSingle();
+    ME.servant = data||null;
+  }
+  return ME;
+}
+SUPA.auth.onAuthStateChange(()=>{ ME=null; });
+
+/* ---------------- reminders engine ---------------- */
+function checkReminders(items){
+  const now = Date.now();
+  const soon1h=[], soon24h=[];
+  for(const r of items||[]){
+    const t = new Date(r.remind_at||r.starts_at).getTime();
+    const d = t-now;
+    if(d>0 && d<=3600e3) soon1h.push(r);
+    else if(d>3600e3 && d<=24*3600e3) soon24h.push(r);
+  }
+  return {soon1h, soon24h};
+}
+function fmtWhen(iso){ const d=new Date(iso); return d.toLocaleDateString('ar-EG',{weekday:'long', day:'numeric', month:'long'})+' - '+d.toLocaleTimeString('ar-EG',{hour:'numeric',minute:'2-digit'}); }
+async function notifyPermission(){ try{ if('Notification' in window && Notification.permission==='default') await Notification.requestPermission(); }catch(e){} }
+
+/* ---------------- views ---------------- */
+const V = {};
+
+V.home = async () => {
+  const idx = await loadIndex();
+  const [b,c,v] = DAY_VERSES[dayOfYear()%DAY_VERSES.length];
+  const book = await loadBook(b);
+  const verse = book.c[c-1][v-1];
+  const plan = await planRefs();
+  const done = LS.get('plan.done.'+new Date().toISOString().slice(0,10), false);
+  // reminders
+  let remindHtml='';
+  if(ME===null) await refreshMe().catch(()=>{});
+  if(ME && ME.session && ME.servant && ME.servant.approved){
+    const {data:rems} = await SUPA.from('church_reminders').select('*').eq('done',false).gte('remind_at', new Date().toISOString()).order('remind_at').limit(20);
+    const {soon1h, soon24h} = checkReminders(rems);
+    for(const r of soon1h) remindHtml += `<div class="banner">⏰ <b>باقي أقل من ساعة:</b> ${esc(r.title)} <span class="note">${fmtWhen(r.remind_at)}</span></div>`;
+    for(const r of soon24h) remindHtml += `<div class="banner">🔔 <b>بكرة:</b> ${esc(r.title)} <span class="note">${fmtWhen(r.remind_at)}</span></div>`;
+  }
+  // upcoming priest appointments
+  const {data:appts} = await SUPA.from('church_appointments').select('*').gte('starts_at', new Date().toISOString()).order('starts_at').limit(3);
+  let apptHtml='';
+  if(appts && appts.length){
+    apptHtml = `<div class="card"><h2>مواعيد قريبة في الكنيسة</h2>` + appts.map(a=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(a.priest_name)}</div><div class="li-s">${esc(a.title||'موعد')} · ${fmtWhen(a.starts_at)}</div></div></div>`).join('') + `</div>`;
+  }
+  view.innerHTML = `
+    ${remindHtml}
+    <div class="card verse-day">
+      <div class="pill gold">آية اليوم</div>
+      <div class="vt" style="margin-top:12px">﴿ ${esc(verse)} ﴾</div>
+      <div class="vr">${esc(book.n)} ${c}:${v}</div>
+      <button class="btn ghost sm" id="openVerse" style="margin-top:10px">اقرأ الإصحاح</button>
+    </div>
+    <div class="card">
+      <h2>قراءة اليوم</h2>
+      <div class="note" style="margin-bottom:10px">خطة قراءة الكتاب المقدس في سنة - النهارده ${plan.length} ${plan.length>2?'إصحاحات':'إصحاح'}:</div>
+      ${plan.map(r=>`<button class="btn ghost sm plan-ch" data-b="${r.b}" data-c="${r.c}" style="margin:0 0 8px 8px">${esc(r.n)} ${r.c}</button>`).join('')}
+      <div class="divider"></div>
+      <button class="btn sm ${done?'ghost':''}" id="planDone">${done?'✓ خلصت قراءة النهارده':'خلصت قراءة النهارده'}</button>
+    </div>
+    ${apptHtml}
+    <div class="card"><h2>أقسام التطبيق</h2>
+      <div class="qgrid">
+        <button class="qbtn" data-go="bible"><span class="qi">📖</span>الكتاب المقدس</button>
+        <button class="qbtn" data-go="search"><span class="qi">🔍</span>بحث في الكتاب</button>
+        <button class="qbtn" data-go="agpeya"><span class="qi">🕯️</span>صلوات الأجبية</button>
+        <button class="qbtn" data-go="favs"><span class="qi">⭐</span>آياتي المفضلة</button>
+        <button class="qbtn" data-go="priests"><span class="qi">🙏</span>آباء الكهنة</button>
+        <button class="qbtn" data-go="services"><span class="qi">🤝</span>خدمات الكنيسة</button>
+      </div>
+    </div>
+    <div class="card"><h2>سنكسار اليوم</h2>
+      <div class="note" style="margin-bottom:10px">قصة قديس كل يوم من موقع الأنبا تكلا هيمانوت</div>
+      <a class="btn ghost sm" target="_blank" rel="noopener" href="https://st-takla.org/Full-Free-Coptic-Books/Synaxarium-or-Synaxarion/Synexarium-or-Synexarion-index.html">افتح السنكسار</a>
+    </div>`;
+  $('#openVerse').onclick = ()=> go('read', {b, c});
+  document.querySelectorAll('.plan-ch').forEach(x=> x.onclick = ()=> go('read', {b:+x.dataset.b, c:+x.dataset.c}));
+  $('#planDone').onclick = ()=>{ LS.set('plan.done.'+new Date().toISOString().slice(0,10), !done); V.home(); };
+  document.querySelectorAll('[data-go]').forEach(x=> x.onclick = ()=> go(x.dataset.go));
+};
+
+V.bible = async (params)=>{
+  const idx = await loadIndex();
+  const t = (params && params.t) || 'ot';
+  const books = t==='ot' ? idx.books.slice(0,39) : idx.books.slice(39);
+  view.innerHTML = `
+    <div class="testament">
+      <button class="${t==='ot'?'on':''}" data-t="ot">العهد القديم</button>
+      <button class="${t==='nt'?'on':''}" data-t="nt">العهد الجديد</button>
+    </div>
+    <div class="bgrid">
+      ${books.map(b=>`<button class="bbook" data-b="${b.i}">${esc(b.n)}<small>${b.ch} ${b.ch>2?'إصحاح':'إصحاحان'}</small></button>`).join('')}
+    </div>`;
+  document.querySelectorAll('.testament button').forEach(x=> x.onclick=()=>V.bible({t:x.dataset.t}));
+  document.querySelectorAll('.bbook').forEach(x=> x.onclick=()=>go('book',{b:+x.dataset.b}));
+};
+
+V.book = async ({b})=>{
+  const idx = await loadIndex();
+  const meta = idx.books.find(x=>x.i===b);
+  const last = LS.get('lastread', null);
+  view.innerHTML = `
+    <div class="card">
+      <h2>${esc(meta.n)}</h2>
+      <div class="note" style="margin-bottom:12px">${meta.ch} إصحاح · ${b<=39?'العهد القديم':'العهد الجديد'}</div>
+      <a class="btn ghost sm" target="_blank" rel="noopener" href="${meta.t}">📜 تفسير السفر (الأنبا تكلا)</a>
+      ${last && last.b===b ? `<button class="btn sm" id="resume" style="margin-right:8px">كمّل من إصحاح ${last.c}</button>`:''}
+    </div>
+    <div class="chgrid">${Array.from({length:meta.ch},(_,i)=>`<button data-c="${i+1}">${i+1}</button>`).join('')}</div>`;
+  document.querySelectorAll('.chgrid button').forEach(x=> x.onclick=()=>go('read',{b,c:+x.dataset.c}));
+  const r=$('#resume'); if(r) r.onclick=()=>go('read',{b, c:last.c});
+};
+
+V.read = async ({b,c})=>{
+  const idx = await loadIndex();
+  const meta = idx.books.find(x=>x.i===b);
+  const book = await loadBook(b);
+  const ch = book.c[c-1];
+  const favs = LS.get('favs', []);
+  const isFav = n => favs.some(f=>f.b===b&&f.c===c&&f.v===n);
+  LS.set('lastread',{b,c});
+  const size = LS.get('fontsize', 21);
+  view.innerHTML = `
+    <div class="reader-head">
+      <button class="iconbtn" id="back">→</button>
+      <div class="rh-title">${esc(meta.n)} · إصحاح ${c}</div>
+      <button class="iconbtn" id="fs-" title="تصغير الخط">أ-</button>
+      <button class="iconbtn" id="fs+" title="تكبير الخط">أ+</button>
+    </div>
+    <div class="row wrap" style="margin-bottom:12px; gap:6px">
+      <a class="pill gold" target="_blank" rel="noopener" href="${meta.t}" style="text-decoration:none">📜 التفسير</a>
+      <span class="pill">${ch.length} آية</span>
+    </div>
+    <div class="reader" style="font-size:${size}px">
+      ${ch.map((t,i)=>`<span class="verse ${isFav(i+1)?'fav':''}" data-v="${i+1}"><span class="vnum">${i+1}</span> ${esc(t)}</span> `).join('')}
+    </div>
+    <div class="row" style="margin-top:18px">
+      ${c>1?`<button class="btn ghost sm" id="prev">‹ إصحاح ${c-1}</button>`:'<span></span>'}
+      <span class="spacer"></span>
+      ${c<meta.ch?`<button class="btn ghost sm" id="next">إصحاح ${c+1} ›</button>`:''}
+    </div>`;
+  $('#back').onclick = ()=>go('book',{b});
+  $('#fs-').onclick = ()=>{ LS.set('fontsize', Math.max(16, size-2)); V.read({b,c}); };
+  $('#fs+').onclick = ()=>{ LS.set('fontsize', Math.min(32, size+2)); V.read({b,c}); };
+  const p=$('#prev'); if(p) p.onclick=()=>go('read',{b,c:c-1});
+  const n=$('#next'); if(n) n.onclick=()=>go('read',{b,c:c+1});
+  let actEl=null;
+  document.querySelectorAll('.verse').forEach(el=>{
+    el.onclick = ()=>{
+      if(actEl) actEl.remove();
+      const v = +el.dataset.v;
+      actEl = document.createElement('div');
+      actEl.className='vact';
+      actEl.innerHTML = `
+        <button class="gold" id="va-fav">${isFav(v)?'★ شيل من المفضلة':'☆ مفضلة'}</button>
+        <button id="va-copy">📋 نسخ</button>
+        <button id="va-x">✕</button>`;
+      document.body.appendChild(actEl);
+      $('#va-x').onclick=()=>{actEl.remove(); actEl=null;};
+      $('#va-copy').onclick=async()=>{
+        const txt = `${meta.n} ${c}:${v} - ${ch[v-1]}`;
+        try{ await navigator.clipboard.writeText(txt); toast('اتنسخت الآية'); }catch(e){ toast(txt); }
+      };
+      $('#va-fav').onclick=()=>{
+        let favs2 = LS.get('favs', []);
+        if(isFav(v)) favs2 = favs2.filter(f=>!(f.b===b&&f.c===c&&f.v===v));
+        else favs2.push({b,c,v});
+        LS.set('favs', favs2);
+        actEl.remove(); actEl=null; V.read({b,c});
+      };
+    };
+  });
+};
+
+V.favs = async ()=>{
+  const favs = LS.get('favs', []);
+  if(!favs.length){ view.innerHTML = `<div class="empty">لسه مفيش آيات مفضلة.<br>دوس على أي آية أثناء القراءة واختار "مفضلة".</div>`; return; }
+  const idx = await loadIndex();
+  const parts = [];
+  for(const f of favs){
+    const book = await loadBook(f.b);
+    const meta = idx.books.find(x=>x.i===f.b);
+    const t = book.c[f.c-1][f.v-1];
+    parts.push(`<div class="sresult"><div class="sr-ref">${esc(meta.n)} ${f.c}:${f.v}</div>${esc(t)}<div style="margin-top:8px"><button class="btn ghost sm fav-open" data-b="${f.b}" data-c="${f.c}">افتح</button> <button class="btn ghost sm fav-del" data-b="${f.b}" data-c="${f.c}" data-v="${f.v}">شيل</button></div></div>`);
+  }
+  view.innerHTML = `<div class="card"><h2>⭐ آياتي المفضلة</h2></div>` + parts.join('');
+  document.querySelectorAll('.fav-open').forEach(x=>x.onclick=()=>go('read',{b:+x.dataset.b,c:+x.dataset.c}));
+  document.querySelectorAll('.fav-del').forEach(x=>x.onclick=()=>{
+    LS.set('favs', LS.get('favs',[]).filter(f=>!(f.b==+x.dataset.b&&f.c==+x.dataset.c&&f.v==+x.dataset.v)));
+    V.favs();
+  });
+};
+
+V.search = async ()=>{
+  view.innerHTML = `
+    <div class="card"><h2>🔍 بحث في الكتاب المقدس</h2>
+      <input type="text" id="q" placeholder="اكتب كلمة أو جزء من آية..." autocomplete="off">
+      <div class="note">البحث بيتجاهل التشكيل وهمزات الألف عشان يلاقي الآية بسهولة.</div>
+      <div id="sprog"></div><div id="sout"></div>
+    </div>`;
+  const q = $('#q'); q.focus();
+  let runId = 0;
+  const doSearch = async ()=>{
+    const query = q.value.trim(); const my = ++runId;
+    const out = $('#sout'), prog = $('#sprog');
+    if(query.length < 2){ out.innerHTML=''; prog.innerHTML=''; return; }
+    const idx = await loadIndex();
+    const nq = norm(query);
+    let results = 0; out.innerHTML='';
+    for(let bi=0; bi<idx.books.length; bi++){
+      if(my!==runId) return;
+      const meta = idx.books[bi];
+      prog.innerHTML = `<div class="progress"><i style="width:${Math.round(100*bi/idx.books.length)}%"></i></div>`;
+      const book = await loadBook(meta.i);
+      for(let ci=0; ci<book.c.length; ci++){
+        for(let vi=0; vi<book.c[ci].length; vi++){
+          const t = book.c[ci][vi];
+          if(norm(t).includes(nq)){
+            results++;
+            if(results<=80){
+              const hl = esc(t).replace(new RegExp(esc(query).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'g'), m=>`<mark>${m}</mark>`);
+              out.insertAdjacentHTML('beforeend', `<div class="sresult" data-b="${meta.i}" data-c="${ci+1}"><div class="sr-ref">${esc(meta.n)} ${ci+1}:${vi+1}</div>${hl}</div>`);
+            }
+          }
+        }
+      }
+    }
+    prog.innerHTML = `<div class="note">${results} نتيجة${results>80?' (أول 80 بس المعروضين)':''}</div>`;
+    out.querySelectorAll('.sresult').forEach(x=> x.onclick=()=>go('read',{b:+x.dataset.b, c:+x.dataset.c}));
+  };
+  let deb=null;
+  q.addEventListener('input', ()=>{ clearTimeout(deb); deb=setTimeout(doSearch, 500); });
+};
+
+V.agpeya = async ()=>{
+  const hours = [
+    ['صلاة باكر','تُقال بعد الاستيقاظ (الساعة 6 صباحًا)','🌅','Agbeya_01_Prime_.html'],
+    ['صلاة الساعة الثالثة','الساعة 9 صباحًا','🕘','Agbeya_03_Terce_.html'],
+    ['صلاة الساعة السادسة','الساعة 12 ظهرًا','🕛','Agbeya_06_Sext_.html'],
+    ['صلاة الساعة التاسعة','الساعة 3 عصرًا','🕒','Agbeya_09_None_.html'],
+    ['صلاة الغروب','الساعة الحادية عشر - قبل حلول الليل','🌇','Agbeya_11_Vespers_.html'],
+    ['صلاة النوم','تُقال عند حلول المساء','🌙','Agbeya_12_Compline_.html'],
+    ['صلاة نصف الليل','قبل منتصف الليل','🌌','Agbeya_Midnight_.html'],
+  ];
+  view.innerHTML = `
+    <div class="card"><h2>🕯️ الأجبية - كتاب السبع صلوات</h2>
+      <div class="note">كلمة "أجبية" قبطية ومعناها "كتاب السواعي". كل ساعة ليها فكرة من حياة السيد المسيح. النصوص الكاملة من موقع الأنبا تكلا هيمانوت.</div>
+    </div>
+    ${hours.map(h=>`<a class="hour" target="_blank" rel="noopener" href="https://st-takla.org/Agpeya/${h[3]}"><span class="h-ic">${h[2]}</span><span><div class="h-t">${h[0]}</div><div class="h-s">${h[1]}</div></span></a>`).join('')}
+    <div class="card"><div class="note">الأوقات تقريبية - لو صلّيت قبلها أو بعدها شوية عادي، الله ينظر إلى القلب.</div></div>`;
+};
+
+V.priests = async ()=>{
+  const {data:priests} = await SUPA.from('church_priests').select('*').order('sort_order');
+  const {data:appts} = await SUPA.from('church_appointments').select('*').gte('starts_at', new Date(Date.now()-3*3600e3).toISOString()).order('starts_at').limit(50);
+  view.innerHTML = `
+    <div class="card"><h2>🙏 آباء الكهنة</h2>
+      <div class="note">مواعيد تواجد الآباء في الكنيسة (للاعتراف والمشورة)</div>
+    </div>
+    ${(priests||[]).map(p=>`
+      <div class="litem"><div class="li-main">
+        <div class="li-t">${esc(p.name)}</div>
+        <div class="li-s">${esc(p.times)||'المواعيد هتتحدد قريب'}</div>
+      </div></div>`).join('')}
+    <div class="card"><h2>📅 المواعيد المسجلة</h2>
+      ${(appts&&appts.length)? appts.map(a=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(a.priest_name)}</div><div class="li-s">${esc(a.title||'موعد')} · ${fmtWhen(a.starts_at)}${a.ends_at?' لغاية '+new Date(a.ends_at).toLocaleTimeString('ar-EG',{hour:'numeric',minute:'2-digit'}):''}</div>${a.notes?`<div class="li-s">${esc(a.notes)}</div>`:''}</div></div>`).join('') : '<div class="empty">مفيش مواعيد مسجلة حاليًا</div>'}
+    </div>`;
+};
+
+V.church = async ()=>{
+  view.innerHTML = `
+    <div class="card" style="text-align:center">
+      <div style="font-size:42px">⛪</div>
+      <h2>كنيسة العذراء مريم والشهيد أبي سيفين</h2>
+      <div class="note">أرثوذكسية - مدينة قباء، آخر طريق جسر السويس (أمام السكة الحديد)، أمام سوق القنال الدولي، القاهرة</div>
+      <div style="margin-top:12px"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('كنيسة العذراء وأبي سيفين قباء جسر السويس')}">📍 افتح المكان على الخريطة</a></div>
+    </div>
+    <div class="card"><h2>عن الكنيسة</h2>
+      <div class="note" style="line-height:2">
+        اتافتتحت في ديسمبر 2003، وهي على دورين وكل دور يسع ألف شخص، وبها سبعة مذابح:<br><br>
+        <b style="color:var(--gold)">الدور العلوي:</b> مذبح العذراء - مذبح الست دميانة - مذبح الملاك ميخائيل<br>
+        <b style="color:var(--gold)">الدور السفلي:</b> مذبح أبي سيفين - مذبح القديسة مريم المجدلية - مذبح مارمينا والبابا كيرلس<br>
+        <b style="color:var(--gold)">ومذبح الأنبا كاراس</b> في مبنى الأنبا كاراس.<br><br>
+        ويوجد بالكنيسة ذخائر (رفات) لقديسين: مارجرجس، أبي سيفين، القديسة دميانة، الأنبا موسى، الأمير تادرس، أبسخيرون القليني، جزء من الصليب المقدس، الست رفقة، وشهداء أخميم.
+      </div>
+    </div>
+    <div class="card"><h2>أعياد شفعاء الكنيسة</h2>
+      <div class="note" style="line-height:2">
+        <b style="color:var(--gold)">العذراء مريم:</b> عيد ميلادها (1 بشنس) - دخولها الهيكل (3 كيهك) - نياحتها (21 طوبة) - مجيئها إلى مصر (24 بشنس) - صعود جسدها (16 مسرى) - عيدها الشهري (21 من كل شهر قبطي) - معجزة حالة الحديد (21 بؤونة)<br>
+        <b style="color:var(--gold)">الشهيد أبي سيفين (فيلوباتير مرقوريوس):</b> استشهاده (25 هاتور) - نقل أعضائه (9 بؤونة) - تكريس كنيسته (25 أبيب)
+      </div>
+    </div>
+    <div class="card"><h2>مواعيد الصلوات</h2>
+      <div class="note">المواعيد بتتغير حسب المناسبات والأصوام. للتأكيد اسأل الكنيسة مباشرة أو تابع الإعلانات في قسم الخدمات.</div>
+    </div>
+    <div class="card"><h2>المصدر</h2>
+      <div class="note">بيانات الكنيسة من <a style="color:var(--gold)" target="_blank" rel="noopener" href="https://st-takla.org/Coptic-History/places/africa/egypt/cairo/el-herafyeen/saint-mary-and-st-philopatir-church.html">موقع الأنبا تكلا هيمانوت</a></div>
+    </div>`;
+};
+
+/* ---------------- services / accounts ---------------- */
+V.services = async ()=>{
+  if(ME===null) await refreshMe().catch(()=>{});
+  const s = ME && ME.servant;
+  const {data:svcs} = await SUPA.from('church_services').select('*').eq('active',true).order('sort_order');
+  let accountHtml='';
+  if(ME && ME.session && s){
+    if(!s.approved) accountHtml = `<div class="banner">⏳ حسابك (<b>${esc(s.username)}</b>) لسه مستني اعتماد المسؤول.</div>`;
+    else {
+      const roleName = s.is_admin?'أدمن': s.role==='manager'?'أمين خدمة': s.role==='priest'?'أب كاهن':'خادم';
+      accountHtml = `<div class="banner">👋 أهلًا <b>${esc(s.username)}</b> (${roleName}) <button class="btn sm" id="goDash" style="margin-right:8px">افتح لوحتك</button></div>`;
+    }
+  } else {
+    accountHtml = `<div class="row" style="margin-bottom:14px"><button class="btn" id="goLogin" style="flex:1">دخول الخدام والآباء</button><button class="btn ghost" id="goReg" style="flex:1">حساب جديد</button></div>`;
+  }
+  view.innerHTML = `
+    ${accountHtml}
+    <div class="card"><h2>🤝 خدمات الكنيسة</h2>
+      <div class="note">المواعيد التفصيلية بتتأكد من الكنيسة - المسؤولين بيحدثوها أول بأول.</div>
+    </div>
+    ${(svcs||[]).map(x=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(x.name)}</div><div class="li-s">${esc(x.schedule)||x.description?esc(x.schedule||x.description):'اسأل عن المواعيد في الكنيسة'}</div></div></div>`).join('')}`;
+  const gl=$('#goLogin'); if(gl) gl.onclick=()=>go('login');
+  const gr=$('#goReg'); if(gr) gr.onclick=()=>go('register');
+  const gd=$('#goDash'); if(gd) gd.onclick=()=>go('dash');
+};
+
+V.login = ()=>{
+  view.innerHTML = `
+    <div class="card"><h2>دخول</h2>
+      <label>اسم المستخدم</label><input type="text" id="u" autocomplete="username">
+      <label>كلمة السر</label><input type="password" id="p" autocomplete="current-password">
+      <div id="msg"></div>
+      <button class="btn block" id="do">دخول</button>
+      <div class="divider"></div>
+      <button class="btn ghost block" id="reg">معنديش حساب - اعمل حساب</button>
+    </div>`;
+  $('#reg').onclick=()=>go('register');
+  $('#do').onclick=async()=>{
+    const u=$('#u').value.trim(), p=$('#p').value;
+    if(!u||!p){ $('#msg').innerHTML='<div class="err">اكتب الاسم وكلمة السر</div>'; return; }
+    $('#msg').innerHTML='<div class="note">بيدخل...</div>';
+    const {error} = await SUPA.auth.signInWithPassword({email:hashUser(u), password:p});
+    if(error){ $('#msg').innerHTML='<div class="err">الاسم أو كلمة السر غلط</div>'; return; }
+    await refreshMe(); go('services');
+  };
+};
+
+V.register = async ()=>{
+  const {data:svcs} = await SUPA.from('church_services').select('id,name').eq('active',true).order('sort_order');
+  view.innerHTML = `
+    <div class="card"><h2>حساب جديد</h2>
+      <div class="note" style="margin-bottom:10px">للخدام والآباء بس. المخدومين مش محتاجين حساب - كل الأقسام العامة مفتوحة.</div>
+      <label>اسم المستخدم (بالعربي أو الإنجليزي)</label><input type="text" id="u" autocomplete="username">
+      <label>كلمة السر (٦ حروف أو أرقام على الأقل)</label><input type="password" id="p" autocomplete="new-password">
+      <label>الخدمة اللي بتخدم فيها (اختياري)</label>
+      <select id="s"><option value="">-- اختار --</option>${(svcs||[]).map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>
+      <div id="msg"></div>
+      <button class="btn block" id="do">سجل</button>
+    </div>`;
+  $('#do').onclick=async()=>{
+    const u=$('#u').value.trim(), p=$('#p').value, sid=$('#s').value||null;
+    if(u.length<2){ $('#msg').innerHTML='<div class="err">اكتب اسم مستخدم صح</div>'; return; }
+    if(p.length<6){ $('#msg').innerHTML='<div class="err">كلمة السر لازم 6 على الأقل</div>'; return; }
+    $('#msg').innerHTML='<div class="note">بيسجل...</div>';
+    const {data, error} = await SUPA.auth.signUp({email:hashUser(u), password:p});
+    if(error || !data.user){ $('#msg').innerHTML=`<div class="err">${error && /already/i.test(error.message)?'الاسم ده متاخد، جرب اسم تاني':'حصلت مشكلة، جرب تاني'}</div>`; return; }
+    const {error:e2} = await SUPA.from('church_servants').insert({user_id:data.user.id, username:u, service_id:sid});
+    if(e2){ $('#msg').innerHTML='<div class="err">الحساب اتعمل بس مقدرناش نسجل الطلب - جرب تدخل وتطلب تاني</div>'; return; }
+    $('#msg').innerHTML='<div class="okmsg">✓ اتسجلت! حسابك مستني اعتماد المسؤول، وبعدها تقدر تدخل على خدمتك.</div>';
+    setTimeout(()=>go('services'), 1800);
+  };
+};
+
+/* ------- dashboard (servant/manager/priest/admin) ------- */
+V.dash = async ()=>{
+  await refreshMe();
+  const s = ME.servant;
+  if(!ME.session || !s){ go('login'); return; }
+  if(!s.approved){ view.innerHTML = `<div class="banner">⏳ حسابك لسه مستني الاعتماد.</div>`; return; }
+  const isAdmin = s.is_admin, isMgr = s.role==='manager', isPriest = s.role==='priest';
+  let html = `<div class="banner">👋 <b>${esc(s.username)}</b> · ${isAdmin?'أدمن':isMgr?'أمين خدمة':isPriest?'أب كاهن':'خادم'} <span class="spacer"></span><button class="btn ghost sm" id="out">خروج</button></div>`;
+
+  // service data
+  const svcId = s.service_id;
+  let svc = null, members = [], pending = [];
+  if(svcId){
+    const r = await SUPA.from('church_services').select('*').eq('id',svcId).single(); svc = r.data;
+    const m = await SUPA.from('church_members').select('*').eq('service_id',svcId).order('created_at',{ascending:false}); members = m.data||[];
+  }
+  if(isAdmin){
+    const r = await SUPA.from('church_servants').select('*, church_services(name)').order('created_at',{ascending:false});
+    pending = (r.data||[]).filter(x=>!x.approved);
+    window._allServants = r.data||[];
+    const sv = await SUPA.from('church_services').select('*').order('sort_order'); window._allServices = sv.data||[];
+    const pr = await SUPA.from('church_priests').select('*').order('sort_order'); window._allPriests = pr.data||[];
+  } else if(isMgr && svcId){
+    const r = await SUPA.from('church_servants').select('*').eq('service_id',svcId).order('created_at',{ascending:false});
+    pending = (r.data||[]).filter(x=>!x.approved);
+    window._allServants = r.data||[];
+  }
+  window._members = members;
+
+  // reminders
+  const {data:rems} = await SUPA.from('church_reminders').select('*').eq('done',false).order('remind_at').limit(30);
+  window._rems = rems||[];
+
+  // admin: pending approvals
+  if(isAdmin || isMgr){
+    html += `<div class="card"><h2>طلبات الانضمام (${pending.length})</h2>
+      ${pending.length? pending.map(p=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(p.username)}</div><div class="li-s">${p.church_services?esc(p.church_services.name):'من غير خدمة'}</div></div>
+      <button class="btn sm ok-p" data-id="${p.id}">قبول</button><button class="btn danger sm no-p" data-id="${p.id}">رفض</button></div>`).join('') : '<div class="empty">مفيش طلبات جديدة</div>'}
+    </div>`;
+  }
+
+  // service panel
+  if(svc){
+    html += `<div class="card"><h2>${esc(svc.name)}</h2>
+      <div class="row"><div><div class="count-b">${members.length}</div><div class="note">مخدوم</div></div><span class="spacer"></span>
+      <button class="btn sm" id="addMem">+ ضيف مخدوم</button></div>
+    </div>
+    ${members.map(m=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(m.name)}</div><div class="li-s">${esc(m.phone)}${m.notes?' · '+esc(m.notes):''}</div></div>
+      <button class="btn ghost sm e-m" data-id="${m.id}">عدل</button><button class="btn danger sm d-m" data-id="${m.id}">شيل</button></div>`).join('')||'<div class="empty">لسه مفيش مخدومين متسجلين</div>'}`;
+  } else if(!isAdmin && !isPriest){
+    html += `<div class="card"><div class="note">حسابك معتمد بس لسه متربطش بخدمة - المسؤول هيحددها قريب.</div></div>`;
+  }
+
+  // manager: servants of service
+  if(isMgr && window._allServants){
+    const mine = window._allServants.filter(x=>x.approved && x.service_id===svcId && x.id!==s.id);
+    html += `<div class="card"><h2>خدام الخدمة</h2>${mine.map(x=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(x.username)}</div><div class="li-s">${x.role==='manager'?'أمين خدمة':'خادم'}</div></div></div>`).join('')||'<div class="empty">مفيش خدام تانيين</div>'}</div>`;
+  }
+
+  // priest: appointments
+  if(isPriest || isAdmin){
+    const {data:appts} = isAdmin
+      ? await SUPA.from('church_appointments').select('*').order('starts_at',{ascending:false}).limit(30)
+      : await SUPA.from('church_appointments').select('*').eq('priest_user_id', ME.session.user.id).order('starts_at',{ascending:false}).limit(30);
+    html += `<div class="card"><h2>📅 مواعيد الكهنة</h2>
+      <button class="btn sm" id="addAppt">+ سجل موعد</button></div>
+      ${(appts||[]).map(a=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(a.priest_name)}${a.title?' - '+esc(a.title):''}</div><div class="li-s">${fmtWhen(a.starts_at)}</div>${a.notes?`<div class="li-s">${esc(a.notes)}</div>`:''}</div>
+      <button class="btn danger sm d-a" data-id="${a.id}">شيل</button></div>`).join('')||'<div class="empty">مفيش مواعيد</div>'}`;
+  }
+
+  // reminders (everyone logged in)
+  html += `<div class="card"><h2>⏰ تذكيراتي</h2>
+    <button class="btn sm" id="addRem">+ تذكير جديد</button></div>
+    ${(window._rems).map(r=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(r.title)}</div><div class="li-s">${fmtWhen(r.remind_at)}${r.note?' · '+esc(r.note):''}</div></div>
+    <button class="btn ghost sm k-r" data-id="${r.id}">تم</button></div>`).join('')||'<div class="empty">مفيش تذكيرات</div>'}`;
+
+  // admin panel
+  if(isAdmin){
+    html += `<div class="card"><h2>⚙️ إدارة الخدام والآباء</h2>
+      ${(window._allServants||[]).filter(x=>x.approved).map(x=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(x.username)} ${x.is_admin?'👑':''}</div><div class="li-s">${x.role==='manager'?'أمين خدمة':x.role==='priest'?'أب كاهن':'خادم'}${x.church_services?' · '+esc(x.church_services.name):''}</div></div>
+      <button class="btn ghost sm e-s" data-id="${x.id}">عدل</button><button class="btn danger sm d-s" data-id="${x.id}">شيل</button></div>`).join('')||'<div class="empty">مفيش حسابات</div>'}
+    </div>
+    <div class="card"><h2>⚙️ إدارة الخدمات</h2>
+      <button class="btn sm" id="addSvc">+ خدمة جديدة</button><div style="height:10px"></div>
+      ${(window._allServices||[]).map(x=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(x.name)}</div><div class="li-s">${esc(x.schedule||'')}</div></div>
+      <button class="btn ghost sm e-v" data-id="${x.id}">عدل</button></div>`).join('')}
+    </div>
+    <div class="card"><h2>⚙️ صفحة آباء الكهنة (العامة)</h2>
+      <div class="note" style="margin-bottom:8px">دي البيانات اللي بتظهر للناس كلها في قسم "آباء الكهنة"</div>
+      ${(window._allPriests||[]).map(p=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(p.name)}</div><div class="li-s">${esc(p.times)||'من غير مواعيد'}</div></div>
+      <button class="btn ghost sm e-pr" data-id="${p.id}">عدل المواعيد</button></div>`).join('')}
+    </div>`;
+  }
+
+  view.innerHTML = html;
+
+  /* wire */
+  $('#out').onclick = async()=>{ await SUPA.auth.signOut(); ME=null; go('services'); };
+  document.querySelectorAll('.ok-p').forEach(x=>x.onclick=()=>approveServant(x.dataset.id, isAdmin));
+  document.querySelectorAll('.no-p').forEach(x=>x.onclick=async()=>{ if(confirm('رفض الطلب ده؟')){ await SUPA.from('church_servants').delete().eq('id',x.dataset.id); V.dash(); } });
+  const am=$('#addMem'); if(am) am.onclick=()=>memberForm(svcId);
+  document.querySelectorAll('.e-m').forEach(x=>x.onclick=()=>memberForm(svcId, window._members.find(m=>m.id===x.dataset.id)));
+  document.querySelectorAll('.d-m').forEach(x=>x.onclick=async()=>{ if(confirm('شيل المخدوم ده؟')){ await SUPA.from('church_members').delete().eq('id',x.dataset.id); V.dash(); } });
+  const aa=$('#addAppt'); if(aa) aa.onclick=()=>apptForm(s);
+  document.querySelectorAll('.d-a').forEach(x=>x.onclick=async()=>{ if(confirm('شيل الموعد ده؟')){ await SUPA.from('church_appointments').delete().eq('id',x.dataset.id); V.dash(); } });
+  const ar=$('#addRem'); if(ar) ar.onclick=()=>remForm(svcId);
+  document.querySelectorAll('.k-r').forEach(x=>x.onclick=async()=>{ await SUPA.from('church_reminders').update({done:true}).eq('id',x.dataset.id); V.dash(); });
+  document.querySelectorAll('.e-s').forEach(x=>x.onclick=()=>servantForm(window._allServants.find(y=>y.id===x.dataset.id)));
+  document.querySelectorAll('.d-s').forEach(x=>x.onclick=async()=>{ if(confirm('شيل الحساب ده من الخدمة؟')){ await SUPA.from('church_servants').delete().eq('id',x.dataset.id); V.dash(); } });
+  const asv=$('#addSvc'); if(asv) asv.onclick=()=>svcForm();
+  document.querySelectorAll('.e-v').forEach(x=>x.onclick=()=>svcForm(window._allServices.find(y=>y.id===x.dataset.id)));
+  document.querySelectorAll('.e-pr').forEach(x=>x.onclick=()=>priestForm(window._allPriests.find(y=>y.id===x.dataset.id)));
+};
+
+async function approveServant(id, isAdmin){
+  const p = (window._allServants||[]).find(x=>x.id===id);
+  const svcs = isAdmin ? window._allServices : (await SUPA.from('church_services').select('id,name').eq('active',true).order('sort_order')).data;
+  const b = modal(`<h3>قبول ${esc(p.username)}</h3>
+    <label>الدور</label><select id="f-role">
+      <option value="servant">خادم</option>
+      <option value="manager">أمين خدمة</option>
+      ${isAdmin?'<option value="priest">أب كاهن</option>':''}
+    </select>
+    <label>الخدمة</label><select id="f-svc">${(svcs||[]).map(x=>`<option value="${x.id}" ${p.service_id===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>
+    <button class="btn block" id="f-ok">قبول</button>`);
+  b.querySelector('#f-ok').onclick = async()=>{
+    await SUPA.from('church_servants').update({approved:true, role:b.querySelector('#f-role').value, service_id:b.querySelector('#f-svc').value}).eq('id',id);
+    b.remove(); toast('اتقبل'); V.dash();
+  };
+}
+function memberForm(svcId, m){
+  const b = modal(`<h3>${m?'تعديل مخدوم':'مخدوم جديد'}</h3>
+    <label>الاسم</label><input type="text" id="f-n" value="${esc(m?m.name:'')}">
+    <label>التليفون</label><input type="tel" id="f-p" value="${esc(m?m.phone:'')}">
+    <label>ملاحظات</label><textarea id="f-t" rows="2">${esc(m?m.notes:'')}</textarea>
+    <button class="btn block" id="f-ok">${m?'حفظ':'ضيف'}</button>`);
+  b.querySelector('#f-ok').onclick = async()=>{
+    const row = {name:b.querySelector('#f-n').value.trim(), phone:b.querySelector('#f-p').value.trim(), notes:b.querySelector('#f-t').value.trim(), service_id:svcId};
+    if(!row.name){ toast('اكتب الاسم'); return; }
+    if(m) await SUPA.from('church_members').update({...row, updated_at:new Date().toISOString()}).eq('id',m.id);
+    else await SUPA.from('church_members').insert(row);
+    b.remove(); V.dash();
+  };
+}
+function apptForm(s){
+  const b = modal(`<h3>تسجيل موعد في الكنيسة</h3>
+    <label>الموعد (اليوم والساعة)</label><input type="datetime-local" id="f-d">
+    <label>وصف (اختياري - مثل: اعترافات، مشورة)</label><input type="text" id="f-t">
+    <label>ملاحظات</label><textarea id="f-n" rows="2"></textarea>
+    <button class="btn block" id="f-ok">سجل</button>`);
+  b.querySelector('#f-ok').onclick = async()=>{
+    const d = b.querySelector('#f-d').value;
+    if(!d){ toast('حدد المعاد'); return; }
+    await SUPA.from('church_appointments').insert({priest_user_id: ME.session.user.id, priest_name: s.username, title: b.querySelector('#f-t').value.trim(), starts_at: new Date(d).toISOString(), notes: b.querySelector('#f-n').value.trim()});
+    b.remove(); toast('اتسجل الموعد'); V.dash();
+  };
+}
+function remForm(svcId){
+  const b = modal(`<h3>تذكير جديد</h3>
+    <div class="note" style="margin-bottom:8px">هيفكرك في التطبيق قبل المعاد بيوم وبساعة</div>
+    <label>عنوان التذكير</label><input type="text" id="f-t" placeholder="مثل: زيارة مريض، اجتماع خدام...">
+    <label>المعاد</label><input type="datetime-local" id="f-d">
+    <label>نوت (اختياري)</label><textarea id="f-n" rows="2"></textarea>
+    <button class="btn block" id="f-ok">حفظ</button>`);
+  b.querySelector('#f-ok').onclick = async()=>{
+    const t=b.querySelector('#f-t').value.trim(), d=b.querySelector('#f-d').value;
+    if(!t||!d){ toast('اكتب العنوان والمعاد'); return; }
+    await SUPA.from('church_reminders').insert({user_id:ME.session.user.id, service_id:svcId, title:t, remind_at:new Date(d).toISOString(), note:b.querySelector('#f-n').value.trim()});
+    b.remove(); toast('اتحفظ التذكير'); V.dash();
+  };
+}
+function servantForm(x){
+  const b = modal(`<h3>تعديل ${esc(x.username)}</h3>
+    <label>الدور</label><select id="f-role">
+      <option value="servant" ${x.role==='servant'?'selected':''}>خادم</option>
+      <option value="manager" ${x.role==='manager'?'selected':''}>أمين خدمة</option>
+      <option value="priest" ${x.role==='priest'?'selected':''}>أب كاهن</option>
+    </select>
+    <label>الخدمة</label><select id="f-svc">${(window._allServices||[]).map(sv=>`<option value="${sv.id}" ${x.service_id===sv.id?'selected':''}>${esc(sv.name)}</option>`).join('')}</select>
+    <button class="btn block" id="f-ok">حفظ</button>`);
+  b.querySelector('#f-ok').onclick = async()=>{
+    await SUPA.from('church_servants').update({role:b.querySelector('#f-role').value, service_id:b.querySelector('#f-svc').value}).eq('id',x.id);
+    b.remove(); V.dash();
+  };
+}
+function svcForm(x){
+  const b = modal(`<h3>${x?'تعديل خدمة':'خدمة جديدة'}</h3>
+    <label>اسم الخدمة</label><input type="text" id="f-n" value="${esc(x?x.name:'')}">
+    <label>المواعيد (تظهر للناس)</label><input type="text" id="f-s" value="${esc(x?x.schedule:'')}" placeholder="مثل: الجمعة 6 - 8 مساءً">
+    <label>وصف (اختياري)</label><input type="text" id="f-d" value="${esc(x?x.description:'')}">
+    <button class="btn block" id="f-ok">حفظ</button>`);
+  b.querySelector('#f-ok').onclick = async()=>{
+    const row = {name:b.querySelector('#f-n').value.trim(), schedule:b.querySelector('#f-s').value.trim(), description:b.querySelector('#f-d').value.trim()};
+    if(!row.name){ toast('اكتب اسم الخدمة'); return; }
+    if(x) await SUPA.from('church_services').update(row).eq('id',x.id);
+    else await SUPA.from('church_services').insert({...row, sort_order:(window._allServices||[]).length+1});
+    b.remove(); V.dash();
+  };
+}
+function priestForm(p){
+  const b = modal(`<h3>مواعيد ${esc(p.name)}</h3>
+    <label>المواعيد (تظهر للناس كلها)</label><textarea id="f-t" rows="3" placeholder="مثل: السبت من 6 لـ 8 مساءً - اعترافات">${esc(p.times)}</textarea>
+    <button class="btn block" id="f-ok">حفظ</button>`);
+  b.querySelector('#f-ok').onclick = async()=>{
+    await SUPA.from('church_priests').update({times:b.querySelector('#f-t').value.trim()}).eq('id',p.id);
+    b.remove(); toast('اتحفظت'); V.dash();
+  };
+}
+
+/* ---------------- router ---------------- */
+let CURRENT = 'home';
+function go(v, params){
+  CURRENT = v;
+  document.querySelectorAll('.navbtn').forEach(b=> b.classList.toggle('on', b.dataset.v===v || (v==='book'&&b.dataset.v==='bible') || (v==='read'&&b.dataset.v==='bible') || (v==='favs'&&b.dataset.v==='home') || (v==='search'&&b.dataset.v==='bible') || (v==='priests'&&b.dataset.v==='church') || ((v==='login'||v==='register'||v==='dash')&&b.dataset.v==='services')));
+  window.scrollTo(0,0);
+  view.innerHTML = '<div class="empty">...</div>';
+  (V[v]||V.home)(params).catch(e=>{ console.error(e); view.innerHTML = `<div class="empty">حصلت مشكلة في التحميل.<br><button class="btn ghost sm" onclick="location.reload()">حدّث الصفحة</button></div>`; });
+}
+document.querySelectorAll('.navbtn').forEach(b=> b.onclick=()=>go(b.dataset.v));
+$('#tb-search').onclick=()=>go('search');
+$('#tb-user').onclick=async()=>{ if(ME===null) await refreshMe().catch(()=>{}); go(ME&&ME.session?'dash':'login'); };
+
+/* ---------------- boot ---------------- */
+(async function boot(){
+  // splash: first time per session, min 2.6s
+  const t0 = Date.now();
+  await loadIndex().catch(()=>{});
+  refreshMe().catch(()=>{});
+  const wait = Math.max(0, 2600-(Date.now()-t0));
+  setTimeout(()=> $('#splash').classList.add('hide'), wait);
+  notifyPermission();
+  go('home');
+  if('serviceWorker' in navigator){ try{ await navigator.serviceWorker.register('sw.js'); }catch(e){} }
+})();
+})();
