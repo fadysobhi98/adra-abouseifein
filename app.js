@@ -94,16 +94,7 @@ V.home = async () => {
   if(appts && appts.length){
     apptHtml = `<div class="card"><h2>مواعيد قريبة في الكنيسة</h2>` + appts.map(a=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(a.priest_name)}</div><div class="li-s">${esc(a.title||'موعد')} · ${fmtWhen(a.starts_at)}</div></div></div>`).join('') + `</div>`;
   }
-  // mass times
-  const {data:masses} = await SUPA.from('church_mass_times').select('*').order('sort_order');
-  const isAdminUser = ME && ME.servant && ME.servant.is_admin;
-  let massHtml = `<div class="card"><h2>🕊️ مواعيد القداسات ${isAdminUser?'<button class="btn ghost sm" id="massEdit" style="float:left">✏️ عدّل</button>':''}</h2>`;
-  if(masses && masses.length){
-    massHtml += masses.map(m=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(m.day_label)}</div><div class="li-s">${esc(m.time_label)}${m.note?' · '+esc(m.note):''}</div></div></div>`).join('');
-  } else {
-    massHtml += `<div class="note">المواعيد هتتحدد قريب</div>`;
-  }
-  massHtml += `</div>`;
+  // Church times are available on demand from a dedicated home-page button.
   const ct = copticToday();
   const synHtml = `<div class="card"><h2>📜 سنكسار اليوم</h2>
       <div class="note" style="margin-bottom:10px">${ct.d} ${COPTIC_MONTHS[ct.m-1]} - قصص القديسين جوه التطبيق</div>
@@ -118,7 +109,7 @@ V.home = async () => {
       <div class="vr">${esc(book.n)} ${c}:${v}</div>
       <button class="btn ghost sm" id="openVerse" style="margin-top:10px">اقرأ الإصحاح</button>
     </div>
-    ${massHtml}
+    <div class="card"><button class="btn block" id="churchTimes" style="font-size:17px;padding:15px">🕊️ مواعيد الكنيسة</button></div>
     ${synHtml}
     <div class="card">
       <h2>قراءة اليوم</h2>
@@ -141,7 +132,7 @@ V.home = async () => {
     </div>
     </div>`;
   $('#synToday').onclick=()=>go('synax',{m:ct.m,d:ct.d}); $('#synAll').onclick=()=>go('synax');
-  const me2=$('#massEdit'); if(me2) me2.onclick=()=>go('massedit');
+  $('#churchTimes').onclick=()=>go('massTimes');
   $('#openVerse').onclick = ()=> go('read', {b, c});
   document.querySelectorAll('.plan-ch').forEach(x=> x.onclick = ()=> go('read', {b:+x.dataset.b, c:+x.dataset.c}));
   $('#planDone').onclick = ()=>{ LS.set('plan.done.'+new Date().toISOString().slice(0,10), !done); V.home(); };
@@ -369,6 +360,21 @@ V.agpeyaHour = async ({h})=>{
   $('#back').onclick = ()=>go('agpeya');
   $('#fsminus').onclick = ()=>{ LS.set('fontsize', Math.max(16, size-2)); V.agpeyaHour({h}); };
   $('#fsplus').onclick = ()=>{ LS.set('fontsize', Math.min(32, size+2)); V.agpeyaHour({h}); };
+};
+
+V.massTimes = async ()=>{
+  const {data:masses, error} = await SUPA.from('church_mass_times').select('*').order('sort_order');
+  if(error) throw error;
+  if(ME===null) await refreshMe().catch(()=>{});
+  const isAdminUser = ME && ME.servant && ME.servant.is_admin;
+  view.innerHTML = `
+    <div class="reader-head"><button class="iconbtn" id="back">→</button><div class="rh-title">🕊️ مواعيد الكنيسة</div>${isAdminUser?'<button class="btn ghost sm" id="massEdit">✏️ عدّل</button>':''}</div>
+    <div class="card"><h2>مواعيد القداسات</h2>
+      ${(masses&&masses.length)?masses.map(m=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(m.day_label)}</div><div class="li-s">${esc(m.time_label)}${m.note?' · '+esc(m.note):''}</div></div></div>`).join(''):'<div class="note">المواعيد هتتحدد قريب</div>'}
+    </div>
+    <div class="note" style="text-align:center">قد تتغير المواعيد حسب المناسبات والأصوام. للتأكيد تابع إعلانات الكنيسة.</div>`;
+  $('#back').onclick=()=>go('home');
+  const edit=$('#massEdit'); if(edit) edit.onclick=()=>go('massedit');
 };
 
 V.massedit = async ()=>{
