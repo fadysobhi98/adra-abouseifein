@@ -149,3 +149,4 @@ label{display:block; font-size:13px; color:var(--muted); margin:6px 0 5px}
 .tf-h{color:var(--gold); font-size:1.1em; margin:18px 0 6px; font-family:'Cairo',sans-serif}
 .tf-v{background:rgba(216,180,90,.10); border-right:3px solid var(--gold); padding:8px 10px; border-radius:8px; margin:18px 0 8px}
 .tf-p{margin:6px 0; text-align:justify}
+.card .hour{width:100%; box-sizing:border-box; text-align:right; font-family:inherit; font-size:inherit}
