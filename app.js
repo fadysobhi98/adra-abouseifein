@@ -160,7 +160,7 @@ V.book = async ({b})=>{
     <div class="card">
       <h2>${esc(meta.n)}</h2>
       <div class="note" style="margin-bottom:12px">${meta.ch} إصحاح · ${b<=39?'العهد القديم':'العهد الجديد'}</div>
-      <a class="btn ghost sm" target="_blank" rel="noopener" href="${meta.t}">📜 تفسير السفر (الأنبا تكلا)</a>
+      <div class="note">📜 التفسير جوه التطبيق: افتح أي إصحاح واضغط "التفسير".</div>
       ${last && last.b===b ? `<button class="btn sm" id="resume" style="margin-right:8px">كمّل من إصحاح ${last.c}</button>`:''}
     </div>
     <div class="chgrid">${Array.from({length:meta.ch},(_,i)=>`<button data-c="${i+1}">${i+1}</button>`).join('')}</div>`;
@@ -185,7 +185,7 @@ V.read = async ({b,c})=>{
       <button class="iconbtn" id="fsplus" title="تكبير الخط">أ+</button>
     </div>
     <div class="row wrap" style="margin-bottom:12px; gap:6px">
-      <a class="pill gold" target="_blank" rel="noopener" href="${meta.t}" style="text-decoration:none">📜 التفسير</a>
+      <button class="pill gold" id="tafBtn" style="cursor:pointer">📜 التفسير</button>
       <span class="pill">${ch.length} آية</span>
     </div>
     <div class="reader" style="font-size:${size}px">
@@ -197,6 +197,7 @@ V.read = async ({b,c})=>{
       ${c<meta.ch?`<button class="btn ghost sm" id="next">إصحاح ${c+1} ›</button>`:''}
     </div>`;
   $('#back').onclick = ()=>go('book',{b});
+  $('#tafBtn').onclick = ()=>go('tafsir',{b,c});
   $('#fsminus').onclick = ()=>{ LS.set('fontsize', Math.max(16, size-2)); V.read({b,c}); };
   $('#fsplus').onclick = ()=>{ LS.set('fontsize', Math.min(32, size+2)); V.read({b,c}); };
   const p=$('#prev'); if(p) p.onclick=()=>go('read',{b,c:c-1});
@@ -686,11 +687,48 @@ function priestForm(p){
   };
 }
 
+V.tafsir = async ({b,c})=>{
+  const idx = await loadIndex();
+  const meta = idx.books.find(x=>x.i===b);
+  let blocks=null, err=false;
+  try{ const r=await fetch(`data/tafsir/${b}/${c}.json`); if(!r.ok) throw 0; blocks=await r.json(); }catch(e){ err=true; }
+  const size = LS.get('fontsize', 21);
+  const body = blocks && blocks.length>2 ? blocks.map(([k,t])=>{
+    if(k==='h') return `<h3 class="tf-h">${t}</h3>`;
+    if(k==='v') return `<div class="tf-v">${t}</div>`;
+    return `<p class="tf-p">${t}</p>`;
+  }).join('') : `<div class="empty">${err?'التفسير ده مش متاح دلوقتي (محتاج نت أول مرة).':'مفيش تفسير متاح لهذا الإصحاح في المصدر.'}</div>`;
+  view.innerHTML = `
+    <div class="reader-head">
+      <button class="iconbtn" id="back">→</button>
+      <div class="rh-title">تفسير ${esc(meta.n)} · إصحاح ${c}</div>
+      <button class="iconbtn" id="fsminus">أ-</button>
+      <button class="iconbtn" id="fsplus">أ+</button>
+    </div>
+    <div class="row wrap" style="margin-bottom:12px; gap:6px">
+      <button class="pill gold" id="toText" style="cursor:pointer">📖 نص الإصحاح</button>
+      <span class="pill">تفسير القمص أنطونيوس فكري</span>
+    </div>
+    <div class="reader tafsir" style="font-size:${size}px">${body}</div>
+    <div class="note" style="margin-top:14px">المصدر: موقع الأنبا تكلاهيمانوت (st-takla.org) - تفسير القمص أنطونيوس فكري.</div>
+    <div class="row" style="margin-top:18px">
+      ${c>1?`<button class="btn ghost sm" id="prev">‹ إصحاح ${c-1}</button>`:'<span></span>'}
+      <span class="spacer"></span>
+      ${c<meta.ch?`<button class="btn ghost sm" id="next">إصحاح ${c+1} ›</button>`:''}
+    </div>`;
+  $('#back').onclick=()=>go('read',{b,c});
+  $('#toText').onclick=()=>go('read',{b,c});
+  $('#fsminus').onclick=()=>{ LS.set('fontsize', Math.max(16, size-2)); V.tafsir({b,c}); };
+  $('#fsplus').onclick=()=>{ LS.set('fontsize', Math.min(32, size+2)); V.tafsir({b,c}); };
+  const p=$('#prev'); if(p) p.onclick=()=>go('tafsir',{b,c:c-1});
+  const n=$('#next'); if(n) n.onclick=()=>go('tafsir',{b,c:c+1});
+};
+
 /* ---------------- router ---------------- */
 let CURRENT = 'home';
 function go(v, params){
   CURRENT = v;
-  document.querySelectorAll('.navbtn').forEach(b=> b.classList.toggle('on', b.dataset.v===v || (v==='book'&&b.dataset.v==='bible') || (v==='read'&&b.dataset.v==='bible') || (v==='favs'&&b.dataset.v==='home') || (v==='search'&&b.dataset.v==='bible') || (v==='priests'&&b.dataset.v==='church') || ((v==='login'||v==='register'||v==='dash')&&b.dataset.v==='services')));
+  document.querySelectorAll('.navbtn').forEach(b=> b.classList.toggle('on', b.dataset.v===v || (v==='book'&&b.dataset.v==='bible') || (v==='read'&&b.dataset.v==='bible') || (v==='tafsir'&&b.dataset.v==='bible') || (v==='favs'&&b.dataset.v==='home') || (v==='search'&&b.dataset.v==='bible') || (v==='priests'&&b.dataset.v==='church') || ((v==='login'||v==='register'||v==='dash')&&b.dataset.v==='services')));
   window.scrollTo(0,0);
   view.innerHTML = '<div class="empty">...</div>';
   (V[v]||V.home)(params).catch(e=>{ console.error(e); view.innerHTML = `<div class="empty">حصلت مشكلة في التحميل.<br><button class="btn ghost sm" onclick="location.reload()">حدّث الصفحة</button></div>`; });

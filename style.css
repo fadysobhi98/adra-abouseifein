@@ -144,3 +144,8 @@ label{display:block; font-size:13px; color:var(--muted); margin:6px 0 5px}
 .ag-h{font-family:'Aref Ruqaa',serif; color:var(--gold); font-size:1.25em; margin:22px 0 8px; text-align:center}
 .ag-p{margin:0 0 10px; line-height:2}
 .reader .ag-p{font-family:'Amiri',serif}
+
+.reader.tafsir{font-family:'Amiri',serif; line-height:2}
+.tf-h{color:var(--gold); font-size:1.1em; margin:18px 0 6px; font-family:'Cairo',sans-serif}
+.tf-v{background:rgba(216,180,90,.10); border-right:3px solid var(--gold); padding:8px 10px; border-radius:8px; margin:18px 0 8px}
+.tf-p{margin:6px 0; text-align:justify}
