@@ -98,6 +98,12 @@ V.home = async () => {
     massHtml += `<div class="note">المواعيد هتتحدد قريب</div>`;
   }
   massHtml += `</div>`;
+  const ct = copticToday();
+  const synHtml = `<div class="card"><h2>📜 سنكسار اليوم</h2>
+      <div class="note" style="margin-bottom:10px">${ct.d} ${COPTIC_MONTHS[ct.m-1]} - قصص القديسين جوه التطبيق</div>
+      <button class="btn sm" id="synToday">اقرأ سنكسار النهارده</button>
+      <button class="btn ghost sm" id="synAll" style="margin-right:8px">كل أيام السنة</button>
+    </div>`;
   view.innerHTML = `
     ${remindHtml}
     <div class="card verse-day">
@@ -107,6 +113,7 @@ V.home = async () => {
       <button class="btn ghost sm" id="openVerse" style="margin-top:10px">اقرأ الإصحاح</button>
     </div>
     ${massHtml}
+    ${synHtml}
     <div class="card">
       <h2>قراءة اليوم</h2>
       <div class="note" style="margin-bottom:10px">خطة قراءة الكتاب المقدس في سنة - النهارده ${plan.length} ${plan.length>2?'إصحاحات':'إصحاح'}:</div>
@@ -119,16 +126,15 @@ V.home = async () => {
       <div class="qgrid">
         <button class="qbtn" data-go="bible"><span class="qi">📖</span>الكتاب المقدس</button>
         <button class="qbtn" data-go="search"><span class="qi">🔍</span>بحث في الكتاب</button>
+        <button class="qbtn" data-go="synax"><span class="qi">📜</span>السنكسار (قصص القديسين)</button>
         <button class="qbtn" data-go="agpeya"><span class="qi">🕯️</span>صلوات الأجبية</button>
         <button class="qbtn" data-go="favs"><span class="qi">⭐</span>آياتي المفضلة</button>
         <button class="qbtn" data-go="priests"><span class="qi">🙏</span>آباء الكهنة</button>
         <button class="qbtn" data-go="services"><span class="qi">🤝</span>خدمات الكنيسة</button>
       </div>
     </div>
-    <div class="card"><h2>سنكسار اليوم</h2>
-      <div class="note" style="margin-bottom:10px">قصة قديس كل يوم من موقع الأنبا تكلا هيمانوت</div>
-      <a class="btn ghost sm" target="_blank" rel="noopener" href="https://st-takla.org/Full-Free-Coptic-Books/Synaxarium-or-Synaxarion/Synexarium-or-Synexarion-index.html">افتح السنكسار</a>
     </div>`;
+  $('#synToday').onclick=()=>go('synax',{m:ct.m,d:ct.d}); $('#synAll').onclick=()=>go('synax');
   const me2=$('#massEdit'); if(me2) me2.onclick=()=>go('massedit');
   $('#openVerse').onclick = ()=> go('read', {b, c});
   document.querySelectorAll('.plan-ch').forEach(x=> x.onclick = ()=> go('read', {b:+x.dataset.b, c:+x.dataset.c}));
@@ -298,6 +304,7 @@ const AGPEYA_HOURS = [
   ['11','صلاة الغروب','الساعة الحادية عشر - قبل حلول الليل','🌇'],
   ['12','صلاة النوم','تُقال عند حلول المساء','🌙'],
   ['00','صلاة نصف الليل','قبل منتصف الليل','🌌'],
+  ['13','صلاة الستار','ساعة المساء (ستار الظلمة) - في الصوم','🌃'],
 ];
 V.agpeya = async ()=>{
   view.innerHTML = `
@@ -724,11 +731,71 @@ V.tafsir = async ({b,c})=>{
   const n=$('#next'); if(n) n.onclick=()=>go('tafsir',{b,c:c+1});
 };
 
+const COPTIC_MONTHS=['توت','بابه','هاتور','كيهك','طوبة','أمشير','برمهات','برمودة','بشنس','بؤونة','أبيب','مسرى','النسيء'];
+function copticToday(dt){
+  dt = dt || new Date();
+  const t = Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  const ny = y => Date.UTC(y, 8, ((y+1)%4===0 || (y+1)%100===0 && (y+1)%400!==0 && false) ? 12 : 11);
+  const nyOf = y => Date.UTC(y, 8, ((y+1)%4===0) ? 12 : 11);
+  let y = dt.getFullYear(); let start = nyOf(y); if(t < start){ y--; start = nyOf(y); }
+  const days = Math.round((t-start)/86400000);
+  return {m: Math.floor(days/30)+1, d: days%30+1};
+}
+const synCache = {};
+async function loadSyn(m){ if(!synCache[m]) synCache[m] = await (await fetch(`data/synaxarium/${m}.json`)).json(); return synCache[m]; }
+
+V.synax = async (p)=>{
+  p = p || {};
+  const size = LS.get('fontsize', 21);
+  if(!p.m){
+    const ct = copticToday();
+    view.innerHTML = `
+      <div class="card"><h2>📜 السنكسار</h2>
+        <div class="note">سنكسار الكنيسة القبطية: قصص القديسين والشهداء وتذكارات كل يوم. كله جوه التطبيق.</div>
+        <button class="btn sm" id="syToday" style="margin-top:10px">سنكسار النهارده (${ct.d} ${COPTIC_MONTHS[ct.m-1]})</button>
+      </div>
+      <div class="chgrid" style="grid-template-columns:repeat(3,1fr)">${COPTIC_MONTHS.map((n,i)=>`<button data-m="${i+1}">${n}</button>`).join('')}</div>`;
+    $('#syToday').onclick=()=>go('synax',{m:ct.m,d:ct.d});
+    document.querySelectorAll('[data-m]').forEach(x=>x.onclick=()=>go('synax',{m:+x.dataset.m}));
+    return;
+  }
+  const data = await loadSyn(p.m);
+  const nd = Object.keys(data).length;
+  if(!p.d){
+    view.innerHTML = `
+      <div class="reader-head"><button class="iconbtn" id="back">→</button><div class="rh-title">شهر ${COPTIC_MONTHS[p.m-1]}</div></div>
+      <div class="chgrid">${Array.from({length:nd},(_,i)=>`<button data-d="${i+1}">${i+1}</button>`).join('')}</div>`;
+    $('#back').onclick=()=>go('synax');
+    document.querySelectorAll('[data-d]').forEach(x=>x.onclick=()=>go('synax',{m:p.m,d:+x.dataset.d}));
+    return;
+  }
+  const items = data[p.d] || [];
+  const prev = p.d>1 ? {m:p.m,d:p.d-1} : (p.m>1 ? {m:p.m-1,d:p.m-1===13?6:30} : {m:13,d:6});
+  const next = p.d<nd ? {m:p.m,d:p.d+1} : (p.m<13 ? {m:p.m+1,d:1} : {m:1,d:1});
+  view.innerHTML = `
+    <div class="reader-head">
+      <button class="iconbtn" id="back">→</button>
+      <div class="rh-title">${p.d} ${COPTIC_MONTHS[p.m-1]}</div>
+      <button class="iconbtn" id="fsminus">أ-</button><button class="iconbtn" id="fsplus">أ+</button>
+    </div>
+    <div class="reader tafsir" style="font-size:${size}px">
+      ${items.map(it=>`<h3 class="tf-h">${esc(it.t)}</h3>${it.p.map(x=>`<p class="tf-p">${esc(x)}</p>`).join('')}`).join('') || '<div class="empty">لا توجد بيانات لهذا اليوم.</div>'}
+    </div>
+    <div class="note" style="margin-top:14px">المصدر: السنكسار القبطي الأرثوذكسي (copticchurch.net).</div>
+    <div class="row" style="margin-top:18px">
+      <button class="btn ghost sm" id="prev">‹ اليوم السابق</button><span class="spacer"></span><button class="btn ghost sm" id="next">اليوم التالي ›</button>
+    </div>`;
+  $('#back').onclick=()=>go('synax',{m:p.m});
+  $('#prev').onclick=()=>go('synax',prev); $('#next').onclick=()=>go('synax',next);
+  $('#fsminus').onclick=()=>{ LS.set('fontsize', Math.max(16, size-2)); V.synax(p); };
+  $('#fsplus').onclick=()=>{ LS.set('fontsize', Math.min(32, size+2)); V.synax(p); };
+};
+
 /* ---------------- router ---------------- */
 let CURRENT = 'home';
 function go(v, params){
   CURRENT = v;
-  document.querySelectorAll('.navbtn').forEach(b=> b.classList.toggle('on', b.dataset.v===v || (v==='book'&&b.dataset.v==='bible') || (v==='read'&&b.dataset.v==='bible') || (v==='tafsir'&&b.dataset.v==='bible') || (v==='favs'&&b.dataset.v==='home') || (v==='search'&&b.dataset.v==='bible') || (v==='priests'&&b.dataset.v==='church') || ((v==='login'||v==='register'||v==='dash')&&b.dataset.v==='services')));
+  document.querySelectorAll('.navbtn').forEach(b=> b.classList.toggle('on', b.dataset.v===v || (v==='book'&&b.dataset.v==='bible') || (v==='read'&&b.dataset.v==='bible') || (v==='tafsir'&&b.dataset.v==='bible') || (v==='synax'&&b.dataset.v==='synax') || (v==='favs'&&b.dataset.v==='home') || (v==='search'&&b.dataset.v==='bible') || (v==='priests'&&b.dataset.v==='church') || ((v==='login'||v==='register'||v==='dash')&&b.dataset.v==='services')));
   window.scrollTo(0,0);
   view.innerHTML = '<div class="empty">...</div>';
   (V[v]||V.home)(params).catch(e=>{ console.error(e); view.innerHTML = `<div class="empty">حصلت مشكلة في التحميل.<br><button class="btn ghost sm" onclick="location.reload()">حدّث الصفحة</button></div>`; });
