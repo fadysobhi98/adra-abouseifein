@@ -88,6 +88,16 @@ V.home = async () => {
   if(appts && appts.length){
     apptHtml = `<div class="card"><h2>مواعيد قريبة في الكنيسة</h2>` + appts.map(a=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(a.priest_name)}</div><div class="li-s">${esc(a.title||'موعد')} · ${fmtWhen(a.starts_at)}</div></div></div>`).join('') + `</div>`;
   }
+  // mass times
+  const {data:masses} = await SUPA.from('church_mass_times').select('*').order('sort_order');
+  const isAdminUser = ME && ME.servant && ME.servant.is_admin;
+  let massHtml = `<div class="card"><h2>🕊️ مواعيد القداسات ${isAdminUser?'<button class="btn ghost sm" id="massEdit" style="float:left">✏️ عدّل</button>':''}</h2>`;
+  if(masses && masses.length){
+    massHtml += masses.map(m=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(m.day_label)}</div><div class="li-s">${esc(m.time_label)}${m.note?' · '+esc(m.note):''}</div></div></div>`).join('');
+  } else {
+    massHtml += `<div class="note">المواعيد هتتحدد قريب</div>`;
+  }
+  massHtml += `</div>`;
   view.innerHTML = `
     ${remindHtml}
     <div class="card verse-day">
@@ -96,6 +106,7 @@ V.home = async () => {
       <div class="vr">${esc(book.n)} ${c}:${v}</div>
       <button class="btn ghost sm" id="openVerse" style="margin-top:10px">اقرأ الإصحاح</button>
     </div>
+    ${massHtml}
     <div class="card">
       <h2>قراءة اليوم</h2>
       <div class="note" style="margin-bottom:10px">خطة قراءة الكتاب المقدس في سنة - النهارده ${plan.length} ${plan.length>2?'إصحاحات':'إصحاح'}:</div>
@@ -118,6 +129,7 @@ V.home = async () => {
       <div class="note" style="margin-bottom:10px">قصة قديس كل يوم من موقع الأنبا تكلا هيمانوت</div>
       <a class="btn ghost sm" target="_blank" rel="noopener" href="https://st-takla.org/Full-Free-Coptic-Books/Synaxarium-or-Synaxarion/Synexarium-or-Synexarion-index.html">افتح السنكسار</a>
     </div>`;
+  const me2=$('#massEdit'); if(me2) me2.onclick=()=>go('massedit');
   $('#openVerse').onclick = ()=> go('read', {b, c});
   document.querySelectorAll('.plan-ch').forEach(x=> x.onclick = ()=> go('read', {b:+x.dataset.b, c:+x.dataset.c}));
   $('#planDone').onclick = ()=>{ LS.set('plan.done.'+new Date().toISOString().slice(0,10), !done); V.home(); };
@@ -169,8 +181,8 @@ V.read = async ({b,c})=>{
     <div class="reader-head">
       <button class="iconbtn" id="back">→</button>
       <div class="rh-title">${esc(meta.n)} · إصحاح ${c}</div>
-      <button class="iconbtn" id="fs-" title="تصغير الخط">أ-</button>
-      <button class="iconbtn" id="fs+" title="تكبير الخط">أ+</button>
+      <button class="iconbtn" id="fsminus" title="تصغير الخط">أ-</button>
+      <button class="iconbtn" id="fsplus" title="تكبير الخط">أ+</button>
     </div>
     <div class="row wrap" style="margin-bottom:12px; gap:6px">
       <a class="pill gold" target="_blank" rel="noopener" href="${meta.t}" style="text-decoration:none">📜 التفسير</a>
@@ -185,8 +197,8 @@ V.read = async ({b,c})=>{
       ${c<meta.ch?`<button class="btn ghost sm" id="next">إصحاح ${c+1} ›</button>`:''}
     </div>`;
   $('#back').onclick = ()=>go('book',{b});
-  $('#fs-').onclick = ()=>{ LS.set('fontsize', Math.max(16, size-2)); V.read({b,c}); };
-  $('#fs+').onclick = ()=>{ LS.set('fontsize', Math.min(32, size+2)); V.read({b,c}); };
+  $('#fsminus').onclick = ()=>{ LS.set('fontsize', Math.max(16, size-2)); V.read({b,c}); };
+  $('#fsplus').onclick = ()=>{ LS.set('fontsize', Math.min(32, size+2)); V.read({b,c}); };
   const p=$('#prev'); if(p) p.onclick=()=>go('read',{b,c:c-1});
   const n=$('#next'); if(n) n.onclick=()=>go('read',{b,c:c+1});
   let actEl=null;
@@ -277,22 +289,71 @@ V.search = async ()=>{
   q.addEventListener('input', ()=>{ clearTimeout(deb); deb=setTimeout(doSearch, 500); });
 };
 
+const AGPEYA_HOURS = [
+  ['01','صلاة باكر','تُقال بعد الاستيقاظ (الساعة 6 صباحًا)','🌅'],
+  ['03','صلاة الساعة الثالثة','الساعة 9 صباحًا','🕘'],
+  ['06','صلاة الساعة السادسة','الساعة 12 ظهرًا','🕛'],
+  ['09','صلاة الساعة التاسعة','الساعة 3 عصرًا','🕒'],
+  ['11','صلاة الغروب','الساعة الحادية عشر - قبل حلول الليل','🌇'],
+  ['12','صلاة النوم','تُقال عند حلول المساء','🌙'],
+  ['00','صلاة نصف الليل','قبل منتصف الليل','🌌'],
+];
 V.agpeya = async ()=>{
-  const hours = [
-    ['صلاة باكر','تُقال بعد الاستيقاظ (الساعة 6 صباحًا)','🌅','Agbeya_01_Prime_.html'],
-    ['صلاة الساعة الثالثة','الساعة 9 صباحًا','🕘','Agbeya_03_Terce_.html'],
-    ['صلاة الساعة السادسة','الساعة 12 ظهرًا','🕛','Agbeya_06_Sext_.html'],
-    ['صلاة الساعة التاسعة','الساعة 3 عصرًا','🕒','Agbeya_09_None_.html'],
-    ['صلاة الغروب','الساعة الحادية عشر - قبل حلول الليل','🌇','Agbeya_11_Vespers_.html'],
-    ['صلاة النوم','تُقال عند حلول المساء','🌙','Agbeya_12_Compline_.html'],
-    ['صلاة نصف الليل','قبل منتصف الليل','🌌','Agbeya_Midnight_.html'],
-  ];
   view.innerHTML = `
     <div class="card"><h2>🕯️ الأجبية - كتاب السبع صلوات</h2>
-      <div class="note">كلمة "أجبية" قبطية ومعناها "كتاب السواعي". كل ساعة ليها فكرة من حياة السيد المسيح. النصوص الكاملة من موقع الأنبا تكلا هيمانوت.</div>
+      <div class="note">كلمة "أجبية" قبطية ومعناها "كتاب السواعي". كل ساعة ليها فكرة من حياة السيد المسيح. النصوص الكاملة جوه التطبيق.</div>
     </div>
-    ${hours.map(h=>`<a class="hour" target="_blank" rel="noopener" href="https://st-takla.org/Agpeya/${h[3]}"><span class="h-ic">${h[2]}</span><span><div class="h-t">${h[0]}</div><div class="h-s">${h[1]}</div></span></a>`).join('')}
+    ${AGPEYA_HOURS.map(h=>`<button class="hour" data-h="${h[0]}"><span class="h-ic">${h[3]}</span><span><div class="h-t">${h[1]}</div><div class="h-s">${h[2]}</div></span></button>`).join('')}
     <div class="card"><div class="note">الأوقات تقريبية - لو صلّيت قبلها أو بعدها شوية عادي، الله ينظر إلى القلب.</div></div>`;
+  document.querySelectorAll('.hour').forEach(x=> x.onclick=()=>go('agpeyaHour',{h:x.dataset.h}));
+};
+
+V.agpeyaHour = async ({h})=>{
+  const doc = await (await fetch(`data/agpeya/${h}.json`)).json();
+  const size = LS.get('fontsize', 21);
+  view.innerHTML = `
+    <div class="reader-head">
+      <button class="iconbtn" id="back">→</button>
+      <div class="rh-title">${doc.i} ${esc(doc.n)}</div>
+      <button class="iconbtn" id="fsminus" title="تصغير الخط">أ-</button>
+      <button class="iconbtn" id="fsplus" title="تكبير الخط">أ+</button>
+    </div>
+    <div class="note" style="margin-bottom:10px">${esc(doc.d)}</div>
+    <div class="reader" style="font-size:${size}px">
+      ${doc.s.map(sec=>`${sec.t?`<div class="ag-h">${esc(sec.t)}</div>`:''}${sec.p.map(p=>`<p class="ag-p">${esc(p)}</p>`).join('')}`).join('')}
+    </div>`;
+  $('#back').onclick = ()=>go('agpeya');
+  $('#fsminus').onclick = ()=>{ LS.set('fontsize', Math.max(16, size-2)); V.agpeyaHour({h}); };
+  $('#fsplus').onclick = ()=>{ LS.set('fontsize', Math.min(32, size+2)); V.agpeyaHour({h}); };
+};
+
+V.massedit = async ()=>{
+  if(ME===null) await refreshMe().catch(()=>{});
+  const s = ME && ME.servant;
+  if(!ME || !ME.session || !s || !s.is_admin){ go('home'); return; }
+  const {data:masses} = await SUPA.from('church_mass_times').select('*').order('sort_order');
+  view.innerHTML = `
+    <div class="reader-head"><button class="iconbtn" id="back">→</button><div class="rh-title">🕊️ تعديل مواعيد القداسات</div></div>
+    ${(masses||[]).map(m=>`<div class="litem"><div class="li-main"><div class="li-t">${esc(m.day_label)}</div><div class="li-s">${esc(m.time_label)}${m.note?' · '+esc(m.note):''}</div></div><button class="iconbtn del-m" data-id="${m.id}" title="مسح">🗑️</button></div>`).join('')}
+    <div class="card"><h2>إضافة موعد</h2>
+      <label>اليوم</label><input type="text" id="m-day" placeholder="مثل: الاتنين">
+      <label>الميعاد</label><input type="text" id="m-time" placeholder="مثل: من 7 لـ 9 الصبح">
+      <label>ملاحظة (اختياري)</label><input type="text" id="m-note" placeholder="مثل: قداس أسبوعي">
+      <button class="btn block" id="m-add" style="margin-top:12px">ضيف الموعد</button>
+    </div>`;
+  $('#back').onclick=()=>go('home');
+  document.querySelectorAll('.del-m').forEach(x=> x.onclick=async()=>{
+    await SUPA.from('church_mass_times').delete().eq('id', x.dataset.id);
+    toast('اتمسح'); V.massedit();
+  });
+  $('#m-add').onclick = async()=>{
+    const day=$('#m-day').value.trim(), time=$('#m-time').value.trim(), note=$('#m-note').value.trim();
+    if(!day||!time){ toast('اكتب اليوم والميعاد'); return; }
+    const maxSort=(masses||[]).reduce((a,m)=>Math.max(a,m.sort_order||0),0);
+    const {error}=await SUPA.from('church_mass_times').insert({day_label:day, time_label:time, note:note||null, sort_order:maxSort+1});
+    if(error){ toast('حصلت مشكلة'); return; }
+    toast('اتضاف'); V.massedit();
+  };
 };
 
 V.priests = async ()=>{

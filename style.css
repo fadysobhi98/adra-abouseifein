@@ -139,3 +139,8 @@ label{display:block; font-size:13px; color:var(--muted); margin:6px 0 5px}
 .modal h3{font-family:'Aref Ruqaa',serif; color:var(--gold); margin:0 0 12px; font-size:19px}
 
 @media(min-width:640px){ .bgrid{grid-template-columns:1fr 1fr 1fr} .chgrid{grid-template-columns:repeat(8,1fr)} }
+
+/* ---------- agpeya reader ---------- */
+.ag-h{font-family:'Aref Ruqaa',serif; color:var(--gold); font-size:1.25em; margin:22px 0 8px; text-align:center}
+.ag-p{margin:0 0 10px; line-height:2}
+.reader .ag-p{font-family:'Amiri',serif}
