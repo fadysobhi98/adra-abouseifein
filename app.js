@@ -18,7 +18,7 @@ const bookCache = {};
 async function loadIndex(){ if(!INDEX){ INDEX = await (await fetch('data/index.json')).json(); } return INDEX; }
 async function loadBook(i){ if(!bookCache[i]){ bookCache[i] = await (await fetch(`data/bible/${String(i).padStart(2,'0')}.json`)).json(); } return bookCache[i]; }
 const norm = s => s.replace(/[ً-ْٰۖ-ٰ۟-ۚ]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ؤ/g,'و').replace(/ئ/g,'ي').replace(/ة/g,'ه');
-const DAY_VERSES = [[43,3,16],[19,23,1],[50,4,8],[20,16,33],[45,8,28],[18,119,105],[40,11,28],[58,13,5],[19,37,5],[50,12,9],[40,6,33],[19,46,1],[59,1,5],[43,14,27],[20,3,5],[19,27,1],[45,5,8],[58,11,1],[19,91,1],[40,7,7],[50,1,6],[43,8,12],[19,34,8],[58,4,16],[40,28,20],[19,119,114],[45,12,2],[43,16,33],[19,62,1],[49,2,8]];
+const DAY_VERSES = [[43,3,16],[19,23,1],[50,4,8],[20,16,33],[45,8,28],[19,119,105],[40,11,28],[58,13,5],[19,37,5],[45,12,9],[40,6,33],[19,46,1],[59,1,5],[43,14,27],[20,3,5],[19,27,1],[45,5,8],[58,11,1],[19,91,1],[40,7,7],[50,1,6],[43,8,12],[19,34,8],[58,4,16],[40,28,20],[19,119,114],[45,12,2],[43,16,33],[19,62,1],[49,2,8]];
 function dayOfYear(){ const n=new Date(), s=new Date(n.getFullYear(),0,0); return Math.floor((n-s)/864e5); }
 
 /* ---------------- plan ---------------- */
@@ -68,8 +68,9 @@ const V = {};
 
 V.home = async () => {
   const idx = await loadIndex();
-  const [b,c,v] = DAY_VERSES[dayOfYear()%DAY_VERSES.length];
-  const book = await loadBook(b);
+  let [b,c,v] = DAY_VERSES[dayOfYear()%DAY_VERSES.length];
+  let book = await loadBook(b);
+  if(!(book && book.c && book.c[c-1] && book.c[c-1][v-1])){ [b,c,v]=DAY_VERSES[0]; book = await loadBook(b); }
   const verse = book.c[c-1][v-1];
   const plan = await planRefs();
   const done = LS.get('plan.done.'+new Date().toISOString().slice(0,10), false);
